@@ -4,7 +4,7 @@ import pytest
 
 from pricer.black_scholes import delta, gamma, price_option, rho, theta, vega
 
-# Paramètres du brief : (S0, K, T, r, q, sigma)
+# Brief parameters: (S0, K, T, r, q, sigma)
 CASES = [
     (100.0, 100.0, 1.0, 0.03, 0.0, 0.20),
     (110.0, 100.0, 1.0, 0.03, 0.02, 0.20),
@@ -40,7 +40,7 @@ def test_unknown_option_type_raises():
         price_option(100.0, 100.0, 1.0, 0.03, 0.0, 0.20, "digital")
 
 
-# --- Grecques analytiques contre différences finies centrées ---
+# --- Analytical Greeks vs central finite differences ---
 
 FD_RTOL = 1e-5
 
@@ -90,3 +90,5 @@ def test_rho_finite_difference(S0, K, T, r, q, sigma, option_type):
     fd = (price_option(S0, K, T, r + h, q, sigma, option_type)
           - price_option(S0, K, T, r - h, q, sigma, option_type)) / (2 * h)
     assert rho(S0, K, T, r, q, sigma, option_type) == pytest.approx(fd, rel=FD_RTOL)
+
+
