@@ -12,6 +12,7 @@ All functions share the same parameters:
 from typing import Literal
 
 import numpy as np
+from scipy.optimize import brentq
 from scipy.stats import norm
 
 OptionType = Literal["call", "put"]
@@ -127,20 +128,20 @@ def implied_vol(
     r: float,
     q: float,
     option_type: OptionType,
-    sigma0: float = 0.2,
     sigma_min: float = 1e-6,
     sigma_max: float = 5.0,
-    tol: float = 1e-12,
-    max_iter: int = 100,
 ) -> float:
-    """Volatility sigma such that price_option(..., sigma) == price, found with Newton's method.
+    """Volatility sigma such that price_option(..., sigma) == price, found with Brent's method.
 
-    Newton step: sigma <- sigma - (price(sigma) - price) / vega(sigma).
-    The Black-Scholes price is strictly increasing in sigma (vega > 0), so there is
-    exactly one solution as long as the price lies strictly inside the no-arbitrage bounds.
-    Plain Newton can diverge when vega is tiny (deep in/out of the money), so the root is
-    kept bracketed in [sigma_min, sigma_max] and a bisection step is taken whenever the
-    Newton step would leave the bracket.
+    The Black-Scholes price is strictly increasing in sigma (vega > 0), so there is exactly
+    one solution when the price lies strictly inside the no-arbitrage bounds. Brent's method
+    (scipy.optimize.brentq) combines bisection with secant and inverse quadratic
+    interpolation: it always converges once the root is bracketed, and needs no vega.
+
+    Raises:
+        ValueError: if the price is outside the no-arbitrage bounds, or if the implied
+            volatility lies outside [sigma_min, sigma_max]. Deep in- or out-of-the-money
+            prices whose time value is below machine precision fall in the first case.
     """
     _validate(T, sigma_max, option_type)
     lower, upper = price_bounds(price, S0, K, T, r, q, option_type)
@@ -149,27 +150,10 @@ def implied_vol(
             f"price {price} is outside the no-arbitrage bounds ({lower:.6f}, {upper:.6f})"
         )
 
-    a, b = sigma_min, sigma_max
-    sigma = sigma0
-    for _ in range(max_iter):
-        diff = price_option(S0, K, T, r, q, sigma, option_type) - price
-        if abs(diff) < tol:
-            return sigma
+    def f(sigma: float) -> float:
+        return price_option(S0, K, T, r, q, sigma, option_type) - price
 
-        # Price increases with sigma: shrink the bracket around the root.
-        if diff > 0:
-            b = sigma
-        else:
-            a = sigma
+    if f(sigma_min) > 0 or f(sigma_max) < 0:
+        raise ValueError(f"implied volatility lies outside [{sigma_min}, {sigma_max}]")
 
-        v = vega(S0, K, T, r, q, sigma)
-        step = sigma - diff / v if v > 0 else np.nan
-        sigma = step if a < step < b else (a + b) / 2  # Newton, or bisection fallback
-
-        if b - a < tol:
-            return sigma
-
-    raise RuntimeError(f"implied_vol did not converge in {max_iter} iterations")
-
-
-
+    return brentq(f, sigma_min, sigma_max, xtol=1e-12, rtol=1e-12)
