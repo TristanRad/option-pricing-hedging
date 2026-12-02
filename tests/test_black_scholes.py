@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from pricer.black_scholes import price_option
+from pricer.black_scholes import delta, gamma, price_option, rho, theta, vega
 
 # Paramètres du brief : (S0, K, T, r, q, sigma)
 CASES = [
@@ -38,3 +38,55 @@ def test_zero_maturity_raises():
 def test_unknown_option_type_raises():
     with pytest.raises(ValueError):
         price_option(100.0, 100.0, 1.0, 0.03, 0.0, 0.20, "digital")
+
+
+# --- Grecques analytiques contre différences finies centrées ---
+
+FD_RTOL = 1e-5
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES)
+def test_delta_finite_difference(S0, K, T, r, q, sigma, option_type):
+    h = 1e-4 * S0
+    fd = (price_option(S0 + h, K, T, r, q, sigma, option_type)
+          - price_option(S0 - h, K, T, r, q, sigma, option_type)) / (2 * h)
+    assert delta(S0, K, T, r, q, sigma, option_type) == pytest.approx(fd, rel=FD_RTOL)
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES)
+def test_gamma_finite_difference(S0, K, T, r, q, sigma, option_type):
+    h = 1e-3 * S0
+    fd = (price_option(S0 + h, K, T, r, q, sigma, option_type)
+          - 2 * price_option(S0, K, T, r, q, sigma, option_type)
+          + price_option(S0 - h, K, T, r, q, sigma, option_type)) / h**2
+    assert gamma(S0, K, T, r, q, sigma) == pytest.approx(fd, rel=FD_RTOL)
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES)
+def test_vega_finite_difference(S0, K, T, r, q, sigma, option_type):
+    h = 1e-4
+    fd = (price_option(S0, K, T, r, q, sigma + h, option_type)
+          - price_option(S0, K, T, r, q, sigma - h, option_type)) / (2 * h)
+    assert vega(S0, K, T, r, q, sigma) == pytest.approx(fd, rel=FD_RTOL)
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES)
+def test_theta_finite_difference(S0, K, T, r, q, sigma, option_type):
+    h = 1e-4
+    # theta = dV/dt = -dV/dT
+    fd = -(price_option(S0, K, T + h, r, q, sigma, option_type)
+           - price_option(S0, K, T - h, r, q, sigma, option_type)) / (2 * h)
+    assert theta(S0, K, T, r, q, sigma, option_type) == pytest.approx(fd, rel=FD_RTOL)
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES)
+def test_rho_finite_difference(S0, K, T, r, q, sigma, option_type):
+    h = 1e-4
+    fd = (price_option(S0, K, T, r + h, q, sigma, option_type)
+          - price_option(S0, K, T, r - h, q, sigma, option_type)) / (2 * h)
+    assert rho(S0, K, T, r, q, sigma, option_type) == pytest.approx(fd, rel=FD_RTOL)
