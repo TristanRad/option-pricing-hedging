@@ -1,8 +1,7 @@
 """Tests for pricer.black_scholes."""
 import numpy as np
 import pytest
-
-from pricer.black_scholes import delta, gamma, price_option, rho, theta, vega
+from pricer.black_scholes import delta, gamma, implied_vol, price_option, rho, theta, vega
 
 # Brief parameters: (S0, K, T, r, q, sigma)
 CASES = [
@@ -92,3 +91,22 @@ def test_rho_finite_difference(S0, K, T, r, q, sigma, option_type):
     assert rho(S0, K, T, r, q, sigma, option_type) == pytest.approx(fd, rel=FD_RTOL)
 
 
+
+
+# --- Implied volatility ---
+
+MARKET_CASES = [(S0, K, T, r, q) for S0, K, T, r, q, _ in CASES]
+
+
+@pytest.mark.parametrize("sigma", [0.1, 0.2, 0.5])
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q", MARKET_CASES)
+def test_implied_vol_round_trip(S0, K, T, r, q, sigma, option_type):
+    price = price_option(S0, K, T, r, q, sigma, option_type)            # aller : le prix calculé avec ce sigma
+    sigma_back =  implied_vol(price, S0,K,T,r,q,option_type,sigma_min = 1e-6, sigma_max = 5.0)   # retour : la vol retrouvée à partir de ce prix
+    assert sigma_back == pytest.approx(sigma, abs=1e-8)
+
+
+def test_implied_vol_impossible_price_raises():
+    with pytest.raises(ValueError):
+        implied_vol(200.0, 100.0, 100.0, 1.0, 0.03, 0.0, "call") # implied_vol d'un call à 200 quand S0 = 100
