@@ -57,3 +57,5 @@ def mc_price_european(
     ST = simulate_terminal(S0, T, r, q, sigma, n_paths, rng)
     Y = np.exp(-r * T) * payoff_european(ST, K, option_type)
     return mc_estimate(Y)
+
+

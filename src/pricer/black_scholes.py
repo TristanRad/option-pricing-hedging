@@ -105,7 +105,7 @@ def rho(
     return -K * T * np.exp(-r * T) * norm.cdf(-D2)
 
 
-def price_bounds(price, S0, K, T, r, q, option_type):
+def price_bounds(S0, K, T, r, q, option_type):
     bound_spot = S0 * np.exp(-q * T)     # S0 e^{-qT}
     bound_strike = K * np.exp(-r * T)    # K e^{-rT}
     if option_type == "call":
@@ -144,7 +144,7 @@ def implied_vol(
             prices whose time value is below machine precision fall in the first case.
     """
     _validate(T, sigma_max, option_type)
-    lower, upper = price_bounds(price, S0, K, T, r, q, option_type)
+    lower, upper = price_bounds(S0, K, T, r, q, option_type)
     if not lower < price < upper:
         raise ValueError(
             f"price {price} is outside the no-arbitrage bounds ({lower:.6f}, {upper:.6f})"
