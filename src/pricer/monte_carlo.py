@@ -59,3 +59,43 @@ def mc_price_european(
     return mc_estimate(Y)
 
 
+def terminal_from_normals(
+    S0: float, T: float, r: float, q: float, sigma: float, Z: np.ndarray
+) -> np.ndarray:
+    """S_T = S0 * exp((r - q - sigma^2/2) T + sigma sqrt(T) Z), for a given vector Z."""
+    return S0 * np.exp((r - q - sigma**2 / 2) * T + sigma * np.sqrt(T) * Z)
+
+
+def mc_price_european_antithetic(
+    S0: float, K: float, T: float, r: float, q: float, sigma: float,
+    option_type: OptionType, n_pairs: int, rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Antithetic Monte Carlo price: (price, standard_error).
+
+    For each Z, uses both Z and -Z; the estimator averages the two discounted payoffs
+    of each pair. The standard error is computed on the n_pairs pair averages.
+    Cost: 2 * n_pairs payoff evaluations.
+    """
+    Z = rng.standard_normal(n_pairs)
+    discount = np.exp(-r * T)
+    Y_plus = discount * payoff_european(terminal_from_normals(S0, T, r, q, sigma, Z), K, option_type)
+    Y_minus = discount * payoff_european(terminal_from_normals(S0, T, r, q, sigma, -Z), K, option_type)
+    return mc_estimate((Y_plus + Y_minus) / 2)
+
+
+def mc_price_european_control(
+    S0: float, K: float, T: float, r: float, q: float, sigma: float,
+    option_type: OptionType, n_paths: int, rng: np.random.Generator,
+) -> tuple[float, float]:
+    """Control-variate Monte Carlo price: (price, standard_error).
+
+    Control X = exp(-rT) S_T, with known mean S0 exp(-qT).
+    Corrected payoff: Y - b (X - S0 exp(-qT)), with b = Cov(Y, X) / Var(X)
+    estimated on the sample.
+    """
+    ST = simulate_terminal(S0, T, r, q, sigma, n_paths, rng)
+    discount = np.exp(-r * T)
+    Y = discount * payoff_european(ST, K, option_type)
+    X = discount * ST
+    b = np.cov(Y, X, ddof=1)[0, 1] / X.var(ddof=1)
+    return mc_estimate(Y - b * (X - S0 * np.exp(-q * T)))
