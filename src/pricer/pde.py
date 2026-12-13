@@ -135,7 +135,7 @@ def solve_bs_pde(
 # --- 3. Products --------------------------------------------------------------
 
 
-def pde_price_european(
+def _solve_european(
     S0: float,
     K: float,
     T: float,
@@ -145,14 +145,13 @@ def pde_price_european(
     option_type: OptionType,
     n_space: int,
     n_time: int,
-    rannacher_steps: int = 2,
-) -> float:
-    """Price at S0 of a European call or put, by Crank-Nicolson with Rannacher smoothing.
+    rannacher_steps: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Grid x and option values V(T, x) for a European call or put.
 
     Boundary conditions (deep out of / in the money, the option behaves like a forward):
         call: V(x_min) = 0,  V(x_max) = S_max e^{-q tau} - K e^{-r tau}
         put:  V(x_min) = K e^{-r tau} - S_min e^{-q tau},  V(x_max) = 0
-    The price is read at the middle node, which is exactly ln S0.
     """
     x = make_log_grid(S0, T, sigma, n_space)
     S = np.exp(x)
@@ -169,4 +168,61 @@ def pde_price_european(
         raise ValueError(f"option_type must be 'call' or 'put', got {option_type!r}")
 
     V = solve_bs_pde(x, V0, T, r, q, sigma, n_time, lower_bc, upper_bc, rannacher_steps)
+    return x, V
+
+
+def pde_price_european(
+    S0: float,
+    K: float,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    option_type: OptionType,
+    n_space: int,
+    n_time: int,
+    rannacher_steps: int = 2,
+) -> float:
+    """Price at S0 of a European call or put, by Crank-Nicolson with Rannacher smoothing.
+
+    The price is read at the middle node of the grid, which is exactly ln S0.
+    """
+    _, V = _solve_european(S0, K, T, r, q, sigma, option_type, n_space, n_time, rannacher_steps)
     return float(V[n_space // 2])
+
+
+# --- 4. Reading results on the grid ------------------------------------------
+
+
+def grid_greeks(x: np.ndarray, V: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Delta and gamma at every interior node, from centred differences in x = ln S.
+
+        delta = (1/S) dV/dx,   gamma = (1/S^2) (d2V/dx2 - dV/dx),   S = exp(x).
+
+    Returns two arrays of length M - 1 (interior nodes 1..M-1).
+    """
+    dx = x[1] - x[0]
+    S = np.exp(x[1:-1])
+    dV = (V[2:] - V[:-2]) / (2 * dx)
+    d2V = (V[2:] - 2 * V[1:-1] + V[:-2]) / dx**2
+    return dV / S, (d2V - dV) / S**2
+
+
+def pde_greeks_european(
+    S0: float,
+    K: float,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    option_type: OptionType,
+    n_space: int,
+    n_time: int,
+    rannacher_steps: int = 2,
+) -> tuple[float, float, float]:
+    """Price, delta and gamma at S0 of a European call or put, read on the PDE grid."""
+    x, V = _solve_european(S0, K, T, r, q, sigma, option_type, n_space, n_time, rannacher_steps)
+    delta, gamma = grid_greeks(x, V)
+    j = n_space // 2
+    # grid_greeks starts at node 1, so node j is at index j - 1
+    return float(V[j]), float(delta[j - 1]), float(gamma[j - 1])
