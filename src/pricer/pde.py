@@ -226,3 +226,40 @@ def pde_greeks_european(
     j = n_space // 2
     # grid_greeks starts at node 1, so node j is at index j - 1
     return float(V[j]), float(delta[j - 1]), float(gamma[j - 1])
+
+
+def pde_price_up_and_out_call(
+    S0: float,
+    K: float,
+    B: float,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    n_space: int,
+    n_time: int,
+    rannacher_steps: int = 2,
+) -> float:
+    """Up-and-out call by Crank-Nicolson: the grid stops at x = ln B, where V = 0.
+
+    The space step is chosen so that both ln S0 and ln B are grid nodes:
+    dx = ln(B / S0) / m_up, with m_up close to ln(B / S0) / (10 sigma sqrt(T) / n_space).
+    The grid extends down to about ln S0 - 5 sigma sqrt(T). Both boundaries are 0:
+    deep below the strike the call is worthless, and at the barrier it is knocked out.
+    Returns 0 if S0 >= B.
+    """
+    if S0 >= B:
+        return 0.0
+
+    dx_target = 10 * sigma * np.sqrt(T) / n_space
+    m_up = max(1, round(np.log(B / S0) / dx_target))  # steps from ln S0 up to ln B
+    dx = np.log(B / S0) / m_up
+    m_down = int(np.ceil(5 * sigma * np.sqrt(T) / dx))  # steps from ln S0 down to x_min
+    x = np.log(S0) + dx * np.arange(-m_down, m_up + 1)
+    j0 = m_down  # index of the node ln S0
+
+    V0 = np.maximum(np.exp(x) - K, 0.0)
+    V0[-1] = 0.0  # knocked out at the barrier
+    zero = lambda tau: 0.0  # noqa: E731
+    V = solve_bs_pde(x, V0, T, r, q, sigma, n_time, zero, zero, rannacher_steps)
+    return float(V[j0])
