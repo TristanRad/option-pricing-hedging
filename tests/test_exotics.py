@@ -3,7 +3,13 @@ import numpy as np
 import pytest
 
 from pricer.black_scholes import price_option
-from pricer.exotics import mc_price_up_and_out_call, up_and_out_call_closed_form
+from pricer.exotics import (
+    geometric_asian_call_closed_form,
+    mc_price_asian_call,
+    mc_price_up_and_out_call,
+    up_and_out_call_closed_form,
+)
+from pricer.monte_carlo import mc_estimate, simulate_paths
 from pricer.pde import pde_price_european, pde_price_up_and_out_call
 
 # Brief parameters
@@ -91,3 +97,51 @@ def test_mc_barrier_far_barrier_is_vanilla():
 
 def test_mc_barrier_already_knocked_out():
     assert mc_price_up_and_out_call(140.0, K, B, T, r, q, sigma, 12, 10, np.random.default_rng(0)) == (0.0, 0.0)
+
+
+# ---------- Asian call, 12 monthly fixings ----------
+N_FIXINGS = 12
+N_PATHS_ASIAN = 10**5
+
+
+def test_geometric_asian_one_fixing_is_vanilla():
+    """With a single fixing at T, the geometric average is S_T: the vanilla call."""
+    vanilla = price_option(S0, K, T, r, q, sigma, "call")
+    assert geometric_asian_call_closed_form(S0, K, T, r, q, sigma, 1) == pytest.approx(vanilla, abs=1e-10)
+
+
+@pytest.mark.parametrize("q_div", [0.0, 0.02])
+def test_geometric_asian_closed_form_matches_mc(q_div):
+    """The geometric closed form agrees with a direct simulation of the geometric payoff."""
+    paths = simulate_paths(S0, T, r, q_div, sigma, N_FIXINGS, N_PATHS_ASIAN, np.random.default_rng(1))
+    geometric = np.exp(np.log(paths[:, 1:]).mean(axis=1))
+    mean, se = mc_estimate(np.exp(-r * T) * np.maximum(geometric - K, 0.0))
+    exact = geometric_asian_call_closed_form(S0, K, T, r, q_div, sigma, N_FIXINGS)
+    assert abs(mean - exact) < 4 * se
+
+
+def test_arithmetic_asian_between_geometric_and_vanilla():
+    """Arithmetic average >= geometric average (AM-GM), and averaging lowers the volatility."""
+    geometric = geometric_asian_call_closed_form(S0, K, T, r, q, sigma, N_FIXINGS)
+    vanilla = price_option(S0, K, T, r, q, sigma, "call")
+    price, _ = mc_price_asian_call(S0, K, T, r, q, sigma, N_FIXINGS, N_PATHS_ASIAN, np.random.default_rng(0), control=True)
+    assert geometric < price < vanilla
+
+
+@pytest.mark.parametrize("strike", [90.0, 100.0, 110.0])
+def test_asian_control_agrees_with_plain(strike):
+    """Plain and control-variate estimates agree within the plain standard error."""
+    plain, se_plain = mc_price_asian_call(S0, strike, T, r, q, sigma, N_FIXINGS, N_PATHS_ASIAN, np.random.default_rng(0))
+    ctrl, se_ctrl = mc_price_asian_call(
+        S0, strike, T, r, q, sigma, N_FIXINGS, N_PATHS_ASIAN, np.random.default_rng(2), control=True
+    )
+    assert abs(plain - ctrl) < 4 * np.hypot(se_plain, se_ctrl)
+
+
+def test_asian_control_reduces_variance():
+    """The geometric control divides the variance by far more than 100 here."""
+    _, se_plain = mc_price_asian_call(S0, K, T, r, q, sigma, N_FIXINGS, N_PATHS_ASIAN, np.random.default_rng(0))
+    _, se_ctrl = mc_price_asian_call(
+        S0, K, T, r, q, sigma, N_FIXINGS, N_PATHS_ASIAN, np.random.default_rng(0), control=True
+    )
+    assert (se_plain / se_ctrl) ** 2 > 100
