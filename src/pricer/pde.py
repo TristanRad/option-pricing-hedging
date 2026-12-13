@@ -50,3 +50,123 @@ def operator_coefficients(
     c = sigma**2 / (2 * dx**2) + mu / (2 * dx)
     return a, b, c
 
+
+# --- 2. Time stepping -------------------------------------------------------
+
+
+def theta_step(
+    V: np.ndarray,
+    a: float,
+    b: float,
+    c: float,
+    dtau: float,
+    theta: float,
+    bc_low_new: float,
+    bc_high_new: float,
+) -> np.ndarray:
+    """One step of the theta-scheme, from tau to tau + dtau, on the whole grid.
+
+        (I - theta dtau A) V_new = (I + (1 - theta) dtau A) V_old
+
+    theta = 1/2 is Crank-Nicolson, theta = 1 is implicit Euler.
+    V: option values at every node before the step (length M + 1, boundaries included).
+    bc_low_new, bc_high_new: option values at the two boundaries after the step.
+    Returns the option values at every node after the step (length M + 1).
+    """
+    n = len(V) - 2  # number of interior nodes, M - 1
+
+    # Operator applied to the old values, at the interior nodes
+    AV = a * V[:-2] + b * V[1:-1] + c * V[2:]
+
+    # Right-hand side: everything known
+    rhs = V[1:-1] + (1 - theta) * dtau * AV
+    rhs[0] += theta * dtau * a * bc_low_new
+    rhs[-1] += theta * dtau * c * bc_high_new
+
+    # Left-hand side: the three diagonals of (I - theta dtau A), banded storage
+    ab = np.zeros((3, n))
+    ab[0, 1:] = -theta * dtau * c  # upper diagonal
+    ab[1, :] = 1 - theta * dtau * b  # main diagonal
+    ab[2, :-1] = -theta * dtau * a  # lower diagonal
+
+    inside = solve_banded((1, 1), ab, rhs)
+    return np.concatenate([[bc_low_new], inside, [bc_high_new]])
+
+
+def solve_bs_pde(
+    x: np.ndarray,
+    V0: np.ndarray,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    n_time: int,
+    lower_bc: BoundaryCondition,
+    upper_bc: BoundaryCondition,
+    rannacher_steps: int = 2,
+) -> np.ndarray:
+    """Solve the PDE from tau = 0 (payoff V0) to tau = T on the log-spot grid x.
+
+    The first rannacher_steps Crank-Nicolson steps are each replaced by two implicit Euler
+    half-steps (theta = 1, dtau / 2), which damp the oscillations created by the payoff kink;
+    rannacher_steps = 0 gives plain Crank-Nicolson.
+    lower_bc(tau), upper_bc(tau): boundary values at time to maturity tau.
+    Returns V(T, x) on the grid.
+    """
+    dx = x[1] - x[0]
+    dtau = T / n_time
+    a, b, c = operator_coefficients(dx, r, q, sigma)
+
+    V = V0.copy()
+    tau = 0.0
+    for n in range(n_time):
+        if n < rannacher_steps:
+            # Implicit Euler: two half-steps of dtau / 2
+            for _ in range(2):
+                tau += dtau / 2
+                V = theta_step(V, a, b, c, dtau / 2, 1.0, lower_bc(tau), upper_bc(tau))
+        else:
+            # Crank-Nicolson: one full step
+            tau += dtau
+            V = theta_step(V, a, b, c, dtau, 0.5, lower_bc(tau), upper_bc(tau))
+    return V
+
+
+# --- 3. Products --------------------------------------------------------------
+
+
+def pde_price_european(
+    S0: float,
+    K: float,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    option_type: OptionType,
+    n_space: int,
+    n_time: int,
+    rannacher_steps: int = 2,
+) -> float:
+    """Price at S0 of a European call or put, by Crank-Nicolson with Rannacher smoothing.
+
+    Boundary conditions (deep out of / in the money, the option behaves like a forward):
+        call: V(x_min) = 0,  V(x_max) = S_max e^{-q tau} - K e^{-r tau}
+        put:  V(x_min) = K e^{-r tau} - S_min e^{-q tau},  V(x_max) = 0
+    The price is read at the middle node, which is exactly ln S0.
+    """
+    x = make_log_grid(S0, T, sigma, n_space)
+    S = np.exp(x)
+
+    if option_type == "call":
+        V0 = np.maximum(S - K, 0.0)
+        lower_bc = lambda tau: 0.0  # noqa: E731
+        upper_bc = lambda tau: S[-1] * np.exp(-q * tau) - K * np.exp(-r * tau)  # noqa: E731
+    elif option_type == "put":
+        V0 = np.maximum(K - S, 0.0)
+        lower_bc = lambda tau: K * np.exp(-r * tau) - S[0] * np.exp(-q * tau)  # noqa: E731
+        upper_bc = lambda tau: 0.0  # noqa: E731
+    else:
+        raise ValueError(f"option_type must be 'call' or 'put', got {option_type!r}")
+
+    V = solve_bs_pde(x, V0, T, r, q, sigma, n_time, lower_bc, upper_bc, rannacher_steps)
+    return float(V[n_space // 2])

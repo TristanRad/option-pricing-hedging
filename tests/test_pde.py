@@ -2,7 +2,13 @@
 import numpy as np
 import pytest
 
-from pricer.pde import make_log_grid, operator_coefficients
+from pricer.black_scholes import price_option
+from pricer.pde import (
+    make_log_grid,
+    operator_coefficients,
+    pde_price_european,
+    theta_step,
+)
 
 # Grid cases: (S0, T, sigma, n_space)
 CASES_GRID = [
@@ -45,3 +51,29 @@ def test_operator_on_constant_is_discounting(dx, r, q, sigma):
     """a + b + c = -r: the operator applied to a constant gives -r times it."""
     a, b, c = operator_coefficients(dx, r, q, sigma)
     assert a + b + c == pytest.approx(-r, abs=1e-10)
+
+
+@pytest.mark.parametrize("theta", [0.5, 1.0])
+def test_theta_step_keeps_constant_when_r_is_zero(theta):
+    """With r = 0 the operator kills constants, so one step leaves V = 1 unchanged."""
+    a, b, c = operator_coefficients(0.01, 0.0, 0.0, 0.20)
+    V_new = theta_step(np.ones(201), a, b, c, 0.005, theta, 1.0, 1.0)
+    assert np.max(np.abs(V_new - 1.0)) < 1e-12
+
+
+# European prices: (S0, K, T, r, q, sigma)
+CASES_PRICE = [
+    (100.0, 100.0, 1.0, 0.03, 0.00, 0.20),
+    (110.0, 100.0, 1.0, 0.03, 0.02, 0.20),
+]
+
+
+@pytest.mark.parametrize("rannacher_steps", [0, 2])
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES_PRICE)
+def test_pde_price_matches_black_scholes(S0, K, T, r, q, sigma, option_type, rannacher_steps):
+    """Crank-Nicolson price within 1e-3 (relative) of the closed form, M = N = 200."""
+    exact = price_option(S0, K, T, r, q, sigma, option_type)
+    pde = pde_price_european(S0, K, T, r, q, sigma, option_type, 200, 200, rannacher_steps)
+    assert abs(pde - exact) / exact < 1e-3
+
