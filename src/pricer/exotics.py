@@ -3,6 +3,10 @@ import numpy as np
 from scipy.stats import norm
 
 from pricer.black_scholes import price_option
+from pricer.monte_carlo import mc_estimate, simulate_paths
+
+# Broadie-Glasserman-Kou constant: -zeta(1/2) / sqrt(2 pi)
+BGK_BETA = 0.5826
 
 
 def up_and_out_call_closed_form(
@@ -37,3 +41,36 @@ def up_and_out_call_closed_form(
     )
     vanilla = price_option(S0, K, T, r, q, sigma, "call")
     return float(vanilla - up_and_in)
+
+
+def mc_price_up_and_out_call(
+    S0: float,
+    K: float,
+    B: float,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    n_steps: int,
+    n_paths: int,
+    rng: np.random.Generator,
+    bgk: bool = False,
+) -> tuple[float, float]:
+    """Monte Carlo price of an up-and-out call monitored on n_steps dates: (price, standard_error).
+
+    A path is knocked out if its price reaches the barrier on one of the simulated dates.
+    Without correction this prices the *discretely* monitored option, which is worth more
+    than the continuous one (crossings between dates are missed).
+
+    With bgk=True, the barrier is shifted down to B exp(-0.5826 sigma sqrt(dt))
+    (Broadie-Glasserman-Kou), so the estimate approximates the *continuously*
+    monitored price given by up_and_out_call_closed_form.
+    """
+    if S0 >= B:
+        return 0.0, 0.0
+    dt = T / n_steps
+    barrier = B * np.exp(-BGK_BETA * sigma * np.sqrt(dt)) if bgk else B
+    paths = simulate_paths(S0, T, r, q, sigma, n_steps, n_paths, rng)
+    alive = paths.max(axis=1) < barrier
+    Y = np.exp(-r * T) * np.where(alive, np.maximum(paths[:, -1] - K, 0.0), 0.0)
+    return mc_estimate(Y)

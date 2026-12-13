@@ -99,3 +99,32 @@ def mc_price_european_control(
     X = discount * ST
     b = np.cov(Y, X, ddof=1)[0, 1] / X.var(ddof=1)
     return mc_estimate(Y - b * (X - S0 * np.exp(-q * T)))
+
+
+def simulate_paths(
+    S0: float,
+    T: float,
+    r: float,
+    q: float,
+    sigma: float,
+    n_steps: int,
+    n_paths: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Simulate full GBM paths on n_steps equal time steps (exact scheme, no loop).
+
+    Each step multiplies the price by exp((r - q - sigma^2/2) dt + sigma sqrt(dt) Z).
+    The log-increments are summed along time with np.cumsum.
+
+    Returns:
+        Array of shape (n_paths, n_steps + 1): one row per path, one column per date;
+        column 0 is S0, the last column is S_T.
+    """
+    dt = T / n_steps
+    Z = rng.standard_normal((n_paths, n_steps))
+    increments = (r - q - sigma**2 / 2) * dt + sigma * np.sqrt(dt) * Z
+    log_paths = np.cumsum(increments, axis=1)
+    paths = np.empty((n_paths, n_steps + 1))
+    paths[:, 0] = S0
+    paths[:, 1:] = S0 * np.exp(log_paths)
+    return paths

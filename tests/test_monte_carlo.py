@@ -8,6 +8,7 @@ from pricer.monte_carlo import (
     mc_price_european,
     mc_price_european_antithetic,
     mc_price_european_control,
+    simulate_paths,
     simulate_terminal,
     terminal_from_normals,
 )
@@ -86,3 +87,32 @@ def test_variance_reduction_lowers_standard_error(S0, K, T, r, q, sigma, option_
     )
     assert se_anti < se_plain
     assert se_cv < se_plain
+
+
+def test_simulate_paths_shape_and_start():
+    rng = np.random.default_rng(SEED)
+    paths = simulate_paths(100.0, 1.0, 0.03, 0.0, 0.20, 12, 1000, rng)
+    assert paths.shape == (1000, 13)
+    assert np.all(paths[:, 0] == 100.0)
+    assert np.all(paths > 0)
+
+
+@pytest.mark.parametrize("S0, K, T, r, q, sigma", CASES_MC)
+def test_simulate_paths_discounted_mean_at_each_date(S0, K, T, r, q, sigma):
+    """E[exp(-rt) S_t] = S0 exp(-qt) at every date (the discounted price is a martingale)."""
+    rng = np.random.default_rng(SEED)
+    n_steps = 4
+    paths = simulate_paths(S0, T, r, q, sigma, n_steps, N_PATHS, rng)
+    for k in range(1, n_steps + 1):
+        t = k * T / n_steps
+        mean, se = mc_estimate(np.exp(-r * t) * paths[:, k])
+        assert abs(mean - S0 * np.exp(-q * t)) < 4 * se
+
+
+def test_simulate_paths_terminal_matches_black_scholes():
+    """The last column has the law of S_T: the call priced on it matches Black-Scholes."""
+    S0, K, T, r, q, sigma = CASES_MC[0]
+    rng = np.random.default_rng(SEED)
+    ST = simulate_paths(S0, T, r, q, sigma, 12, N_PATHS, rng)[:, -1]
+    mean, se = mc_estimate(np.exp(-r * T) * np.maximum(ST - K, 0.0))
+    assert abs(mean - price_option(S0, K, T, r, q, sigma, "call")) < 4 * se
